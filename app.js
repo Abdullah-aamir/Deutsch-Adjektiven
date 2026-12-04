@@ -10,12 +10,13 @@ import {
   gridData, topicData, mistakes, buildItem, itemByNum,
   SESSION_LENGTH, ITEMS, CELL_OF, TOPIC_OF,
 } from './engine.js';
+import { ENTRIES, LOOKUP, POS } from './glossary.js';
 
 const $ = id => document.getElementById(id);
 
 /* Shown in Settings so you can tell at a glance which build is deployed — an
    installed PWA can serve a cached older one. Keep in step with sw.js. */
-const APP_VERSION = 'v8';
+const APP_VERSION = 'v9';
 
 const app = {
   attempts: store.loadAttempts(),
@@ -44,6 +45,92 @@ Object.assign(input, {
 input.setAttribute('autocorrect', 'off');
 input.setAttribute('enterkeyhint', 'go');
 input.setAttribute('aria-label', 'adjective ending');
+
+/* ===========================================================================
+ * Tap a word, get its meaning.
+ *
+ * The glossary ships with the app, so this works offline like everything
+ * else. A word with no entry is left as plain text rather than offered as a
+ * dead target.
+ * ======================================================================== */
+// \w is ASCII even under /u, so match letters explicitly or German words
+// break apart at every umlaut.
+const WORD_RE = /(\p{L}+(?:[-'’]\p{L}+)*)/u;
+
+function lookupWord(w) {
+  let i = LOOKUP[w];                       // capitalised keys first, so that
+  if (i === undefined) i = LOOKUP[w.toLowerCase()];   // "Kranken" beats "kranken"
+  return i === undefined ? null : ENTRIES[i];
+}
+
+function wordNode(text) {
+  if (!lookupWord(text)) return document.createTextNode(text);
+  const s = document.createElement('span');
+  s.className = 'w';
+  s.textContent = text;
+  return s;
+}
+
+/** Wrap every glossed word inside `root` in a tappable span. */
+function makeTappable(root) {
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  const texts = [];
+  while (walker.nextNode()) texts.push(walker.currentNode);
+  for (const node of texts) {
+    if (node.parentElement && node.parentElement.closest('.w, .hint')) continue;
+    const parts = node.nodeValue.split(WORD_RE);
+    if (parts.length < 2) continue;
+    const frag = document.createDocumentFragment();
+    parts.forEach((s, i) => {
+      if (!s) return;
+      frag.appendChild(i % 2 ? wordNode(s) : document.createTextNode(s));
+    });
+    node.parentNode.replaceChild(frag, node);
+  }
+}
+
+const POS_LABEL = { noun: 'noun', adj: 'adjective', verb: 'verb', det: 'determiner', word: '' };
+
+let glossFor = null;
+function hideGloss() {
+  $('gloss').hidden = true;
+  if (glossFor) glossFor.classList.remove('on');
+  glossFor = null;
+}
+
+function showGloss(span) {
+  if (glossFor === span) { hideGloss(); return; }
+  const e = lookupWord(span.textContent);
+  if (!e) { hideGloss(); return; }
+  hideGloss();
+  glossFor = span;
+  span.classList.add('on');
+
+  const box = $('gloss');
+  $('gloss-form').textContent = e[0];
+  $('gloss-pos').textContent = POS_LABEL[POS[e[2]]] || '';
+  $('gloss-en').textContent = e[1];
+  box.hidden = false;
+
+  // Anchored under the word, clamped to the viewport on a narrow screen.
+  const r = span.getBoundingClientRect();
+  const w = box.offsetWidth;
+  let left = r.left + r.width / 2 - w / 2;
+  left = Math.max(8, Math.min(left, window.innerWidth - w - 8));
+  let top = r.bottom + 8;
+  if (top + box.offsetHeight > window.innerHeight - 8) top = r.top - box.offsetHeight - 8;
+  box.style.left = `${Math.round(left)}px`;
+  box.style.top = `${Math.round(Math.max(8, top))}px`;
+}
+
+document.addEventListener('click', e => {
+  const w = e.target.closest ? e.target.closest('.w') : null;
+  if (w) { showGloss(w); return; }
+  if (!e.target.closest('#gloss')) hideGloss();
+});
+document.addEventListener('keydown', e => { if (e.key === 'Escape') hideGloss(); });
+window.addEventListener('scroll', hideGloss, true);
+window.addEventListener('resize', hideGloss);
 
 /* ===========================================================================
  * Practice
@@ -109,6 +196,9 @@ function showItem() {
     appendPart(box, part, blank);
   });
 
+  makeTappable(box);
+  hideGloss();
+
   $('tag').hidden = true;
   $('feedback').hidden = true;
   $('advance').textContent = 'Check';
@@ -162,6 +252,7 @@ function submit() {
     : 'Not this one';
   $('solution').innerHTML = res.correct ? '' : solutionHtml(it);
   $('explanation').textContent = res.correct ? '' : it.explanation;
+  if (!res.correct) makeTappable($('solution'));
 
   $('tag').textContent = `${it.cell.name} · ${it.topic.name}`;
   $('tag').hidden = false;
@@ -288,6 +379,7 @@ function renderMistakes() {
   $('mistakes').innerHTML = `<table class="mistakes"><thead><tr>
     <th>Sentence</th><th>You / right</th><th>Cell</th><th>When</th>
     </tr></thead><tbody>${body}</tbody></table>`;
+  for (const td of $('mistakes').querySelectorAll('td.sent')) makeTappable(td);
 }
 
 function when(ts) {

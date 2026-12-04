@@ -40,6 +40,7 @@
       <!-- The sentence is assembled here: one input, plus a mirrored blank for
            every further adjective in the same phrase. -->
       <p class="sentence" id="sentence"></p>
+      <p class="tap-hint" id="tap-hint">Tap any word for its meaning.</p>
       <p class="tag" id="tag"></p>
 
       <div id="feedback" class="feedback" hidden>
@@ -89,6 +90,12 @@
     <div id="mistakes"></div>
   </section>
 </main>
+
+<!-- word meaning, anchored to the word you tapped -->
+<div id="gloss" class="gloss" hidden>
+  <p class="gloss-head"><strong id="gloss-form"></strong><span id="gloss-pos"></span></p>
+  <p class="gloss-en" id="gloss-en"></p>
+</div>
 
 <!-- ────────────────────────────── Settings ────────────────────────── -->
 <dialog id="settings">

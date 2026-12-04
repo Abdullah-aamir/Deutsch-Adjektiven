@@ -17,6 +17,7 @@ Installable as a PWA: own icon, no browser bar, fully usable offline.
 | Optional model-written sentences behind your own API key | removed entirely — `ai.js`, `pool.js`, `validate.js`, `probe.js` and `tests-ai.js` are gone |
 | 36 cells (3 patterns × 3 cases × 4 genders) | 48 cells — the **genitive** is in |
 | Weakness tracked on one axis | tracked on two: the grammatical cell **and** the kind of word in front of the adjective |
+| — | **tap any word in a sentence for its English meaning** |
 
 **If you are updating an existing checkout, delete these five files** — nothing
 imports them any more:
@@ -105,6 +106,30 @@ participle declines like any other adjective. Test 14 drives a simulated
 learner who fails exactly one cell and gets it right everywhere else; that cell
 goes from a 2.1% share of the queue to roughly 18%.
 
+**Tap any word for its meaning.** Every word in the sentence is a target:
+tapping one opens its dictionary form, its part of speech and a short English
+gloss — *der Kunde (pl. Kunden) · noun · customer*, *warten · verb · to wait*.
+It works on the blanked word too, which is the one you are most likely to be
+unsure about: `müd___` gives *müde — tired* and `Jugendlich___` gives
+*der/die Jugendliche — young person*, because the stem a blank leaves behind
+is in the glossary in its own right.
+
+The glossary ships with the app in `glossary.js`: 1,395 entries behind 4,888
+surface forms, covering **every word of all 4,984 sentences** — test 17 fails
+the build if a single one would come up blank. Nothing is fetched, so it works
+offline like the rest. Three details are worth knowing:
+
+- **Articles say what they mark.** `dem` reads *the — dat. masc. · dat. neut.*,
+  `der` reads *the — nom. masc. · dat. fem. · gen. fem. · gen. pl.* That is the
+  input to the rule you are practising, not the answer to it.
+- **Capitalisation is respected.** `Kranken` gives *der/die Kranke, the patient*,
+  `kranken` gives the adjective. The two never collapse.
+- **Indeclinable words say so.** `rosa` reads *pink — never takes an ending*,
+  `Wiener` reads *Vienna (adjective, never inflected)*.
+
+Words are tappable in the practice sentence, in the worked solution after a
+wrong answer, and in the Mistakes list.
+
 **The grid has the same shape as the grammar**, so you read weaknesses
 structurally: a red column is a gender problem, a red row is a case problem, a
 red table is a pattern problem. The categories sit underneath it as bars.
@@ -159,13 +184,13 @@ own window, with no address bar, and works with the network off.
 
 On an iPhone, Safari → Share → *Add to Home Screen*.
 
-The whole app is about 600 KB, almost all of it the sentence bank, and GitHub
-Pages serves it gzipped at roughly 150 KB. It is cached once on install and
+The whole app is about 740 KB — the sentence bank and the glossary are nearly
+all of it — and GitHub Pages serves it gzipped at roughly 190 KB. It is cached once on install and
 never fetched again.
 
 ### Updating it
 
-Edit, commit, push. Bump `CACHE` in `sw.js` (`adjektivendungen-v8` → `-v9`)
+Edit, commit, push. Bump `CACHE` in `sw.js` (`adjektivendungen-v9` → `-v10`)
 and `APP_VERSION` in `app.js` whenever you change a file, so the old cache is
 thrown away and the new worker takes over on the next launch. Settings shows
 the build marker, so you can tell at a glance whether an installed copy is
@@ -189,7 +214,7 @@ python3 -m http.server 8000     # then open http://localhost:8000
 node tests.js
 ```
 
-Sixteen tests, all cheap, all able to fail:
+Eighteen tests, all cheap, all able to fail:
 
 | # | Assertion |
 |---|---|
@@ -209,10 +234,12 @@ Sixteen tests, all cheap, all able to fail:
 | 14 | **End to end: a learner who fails one cell gets that cell ~18% of the time, against an even split of 2.1%** |
 | 15 | State rebuild — replaying 400 attempts reproduces both axes exactly |
 | 16 | Nothing starves: a cell whose sentences are all used up can still serve |
+| 17 | **Every word of every sentence, blanked and filled, has an English gloss** |
+| 18 | The glossary is well formed, and `Kranken` does not collapse into `kranken` |
 
-Tests 3 and 14 are the two that matter. The first says the app cannot teach you
-a wrong ending; the second says it actually spends your time where you are
-weak.
+Tests 3, 14 and 17 are the ones that matter. The first says the app cannot
+teach you a wrong ending; the second says it actually spends your time where
+you are weak; the third says no word you tap comes up blank.
 
 ## Files
 
@@ -221,9 +248,10 @@ index.html     three screens
 styles.css     no web fonts, so nothing to fetch offline
 data.js        the three declension tables, 48 cells with explanations, 13 categories
 sentences.js   4,984 tagged sentences — the whole content of the app
+glossary.js    English for every word that appears in them
 engine.js      indexing, Beta update, two-axis Thompson selection, checking, storage
 app.js         screens, keyboard and touch flow, settings, install prompt
-tests.js       16 tests
+tests.js       18 tests
 sw.js          offline cache; bump CACHE when you change a file
 manifest.json  name, icons, standalone display
 icons/         192, 512, maskable 512, apple-touch 180 — unchanged, keep yours

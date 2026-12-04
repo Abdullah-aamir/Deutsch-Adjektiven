@@ -6,7 +6,7 @@
  * immediately.
  */
 
-const CACHE = 'adjektivendungen-v8';
+const CACHE = 'adjektivendungen-v9';
 
 const SHELL = [
   './',
@@ -16,6 +16,7 @@ const SHELL = [
   './engine.js',
   './data.js',
   './sentences.js',
+  './glossary.js',
   './manifest.json',
   './icons/icon-192.png',
   './icons/icon-512.png',

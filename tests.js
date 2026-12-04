@@ -12,6 +12,7 @@ import {
   CASES, GENDERS, PATTERN_KEYS, HINT_ARTICLE,
 } from './data.js';
 import { ITEMS, CELLS, TOPICS, SECTIONS } from './sentences.js';
+import { ENTRIES, LOOKUP, POS } from './glossary.js';
 import {
   mulberry32, buildItem, generateSession, nextCell, nextTopic, nextIndex,
   check, freshState, applyAttempt, rebuildState, posteriorMean,
@@ -318,6 +319,52 @@ test('16. Nothing starves: every cell can still serve when its sentences are use
   const items = generateSession(state, attempts, SESSION_LENGTH, mulberry32(3));
   eq(items.length, SESSION_LENGTH, 'a session must still be produced');
   for (const it of items) assert(it.expected, 'every item needs an answer');
+});
+
+/* ===========================================================================
+ * The glossary.
+ * ======================================================================== */
+test('17. Every word of every sentence, as shown, has an English gloss', () => {
+  const WORD = /\p{L}+(?:[-'’]\p{L}+)*/gu;
+  const look = w => {
+    const i = LOOKUP[w] !== undefined ? LOOKUP[w] : LOOKUP[w.toLowerCase()];
+    return i === undefined ? null : ENTRIES[i];
+  };
+  const missing = new Map();
+  let words = 0;
+  for (const row of ITEMS) {
+    // the text as displayed: "~" is not a word character, so the tokens here
+    // are exactly the tappable ones, blanked stems included
+    for (const w of row[1].match(WORD) || []) {
+      words++;
+      if (!look(w)) missing.set(w, (missing.get(w) || 0) + 1);
+    }
+    // and the same sentence once it is filled in
+    for (const w of row[1].split('~').join(row[2]).match(WORD) || []) {
+      if (!look(w)) missing.set(w, (missing.get(w) || 0) + 1);
+    }
+  }
+  assert(!missing.size,
+    `${missing.size} word(s) with no gloss: ${[...missing.keys()].slice(0, 20).join(', ')}`);
+  console.log(`        ${words} word tokens, all glossed`);
+});
+
+test('18. The glossary itself is well formed', () => {
+  assert(ENTRIES.length > 1000, `only ${ENTRIES.length} entries`);
+  for (const [form, en, pos] of ENTRIES) {
+    assert(form && form.trim(), 'entry with no dictionary form');
+    assert(en && en.trim().length >= 1, `entry ${form} has no gloss`);
+    assert(POS[pos], `entry ${form} has an unknown part of speech`);
+  }
+  for (const [surface, i] of Object.entries(LOOKUP)) {
+    assert(ENTRIES[i], `${surface} points at a missing entry`);
+    assert(!/\s/.test(surface), `lookup key is not one word: ${surface}`);
+  }
+  // the two that must not collapse into each other
+  assert(LOOKUP['Kranken'] !== LOOKUP['kranken'] || LOOKUP['kranken'] === undefined,
+    'the noun Kranken and the adjective kranken share an entry');
+  eq(ENTRIES[LOOKUP['Kranken']][0], 'der/die Kranke', 'capitalised lookup wins:');
+  console.log(`        ${ENTRIES.length} entries, ${Object.keys(LOOKUP).length} surface forms`);
 });
 
 console.log(`\n${passed} passed, ${failed} failed\n`);
