@@ -16,7 +16,7 @@ const $ = id => document.getElementById(id);
 
 /* Shown in Settings so you can tell at a glance which build is deployed — an
    installed PWA can serve a cached older one. Keep in step with sw.js. */
-const APP_VERSION = 'v9';
+const APP_VERSION = 'v10';
 
 const app = {
   attempts: store.loadAttempts(),
@@ -26,25 +26,15 @@ const app = {
   i: 0,
   answered: false,
   shownAt: 0,
-  right: 0,
-  mirrors: [],
+  right: 0,            // sentences with every blank right
+  blanksRight: 0,
+  blanksTotal: 0,
+  inputs: [],
   meanBefore: new Map(),
 };
 app.state = rebuildState(app.attempts);
 
-/* The one input element, reused for every sentence: moving it keeps the focus
-   and the phone keyboard up, where building a new one each time would not. */
-const input = document.createElement('input');
-input.id = 'answer';
-input.className = 'blank';
-input.type = 'text';
-input.maxLength = 4;
-Object.assign(input, {
-  inputMode: 'latin', autocomplete: 'off', autocapitalize: 'off', spellcheck: false,
-});
-input.setAttribute('autocorrect', 'off');
-input.setAttribute('enterkeyhint', 'go');
-input.setAttribute('aria-label', 'adjective ending');
+const esc = s => String(s).replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
 
 /* ===========================================================================
  * Tap a word, get its meaning.
@@ -56,6 +46,7 @@ input.setAttribute('aria-label', 'adjective ending');
 // \w is ASCII even under /u, so match letters explicitly or German words
 // break apart at every umlaut.
 const WORD_RE = /(\p{L}+(?:[-'’]\p{L}+)*)/u;
+const POS_LABEL = { noun: 'noun', adj: 'adjective', verb: 'verb', det: 'determiner', word: '' };
 
 function lookupWord(w) {
   let i = LOOKUP[w];                       // capitalised keys first, so that
@@ -88,8 +79,6 @@ function makeTappable(root) {
     node.parentNode.replaceChild(frag, node);
   }
 }
-
-const POS_LABEL = { noun: 'noun', adj: 'adjective', verb: 'verb', det: 'determiner', word: '' };
 
 let glossFor = null;
 function hideGloss() {
@@ -134,24 +123,86 @@ window.addEventListener('resize', hideGloss);
 
 /* ===========================================================================
  * Practice
+ *
+ * A sentence has one blank per adjective whose ending the grammar decides,
+ * and they rarely share an answer: "mit einem gut___ Wein" and "für sein___
+ * alt___ Freunde" sit in different cells. So every blank is its own input and
+ * its own line in the log.
  * ======================================================================== */
+function inputFor(k) {
+  // Inputs are reused across sentences: moving one keeps the focus, and on a
+  // phone that keeps the keyboard up.
+  if (!app.inputs[k]) {
+    const el = document.createElement('input');
+    el.className = 'blank';
+    el.type = 'text';
+    el.maxLength = 4;
+    Object.assign(el, {
+      inputMode: 'latin', autocomplete: 'off', autocapitalize: 'off', spellcheck: false,
+    });
+    el.setAttribute('autocorrect', 'off');
+    el.setAttribute('enterkeyhint', 'next');
+    el.addEventListener('keydown', onBlankKey);
+    app.inputs[k] = el;
+  }
+  const el = app.inputs[k];
+  el.dataset.bi = String(k);
+  el.setAttribute('aria-label', `ending ${k + 1}`);
+  return el;
+}
+
+function activeInputs() {
+  return app.inputs.slice(0, app.items[app.i].blanks.length);
+}
+
+function onBlankKey(e) {
+  if (e.key !== 'Enter') return;
+  e.preventDefault();
+  e.stopPropagation();          // the last Enter must not also restart a session
+  if (app.answered) { advance(); return; }
+  const live = activeInputs();
+  const empty = live.find(el => !el.value.trim());
+  if (empty && empty !== e.target) { empty.focus(); return; }
+  const next = live[Number(e.target.dataset.bi) + 1];
+  if (next && !next.value.trim()) { next.focus(); return; }
+  if (empty) { empty.focus(); return; }
+  submit();
+}
+
 function startSession() {
   app.meanBefore = new Map(CELL_OF.map((c, i) => [i, posteriorMean(app.state.cells[i])]));
   app.items = generateSession(app.state, app.attempts, SESSION_LENGTH, Math.random);
   app.i = 0;
   app.right = 0;
+  app.blanksRight = 0;
+  app.blanksTotal = 0;
   $('summary').hidden = true;
   $('question').hidden = false;
   showItem();
 }
 
-/** Keep a stem and its blank on the same line. */
-function appendPart(box, text, blank) {
-  const cut = text.lastIndexOf(' ') + 1;
-  if (cut > 0) box.appendChild(document.createTextNode(text.slice(0, cut)));
+/** One text piece: an optional gender hint after its first word, and an
+    optional blank glued to its last word so the two never split a line. */
+function renderPart(box, text, hint, blank) {
+  const emit = s => { if (s) box.appendChild(document.createTextNode(s)); };
+  let rest = text;
+  if (hint) {
+    const m = text.match(/^(\s*\S+?)([.,;:!?]*)(\s[\s\S]*|$)/);
+    if (m) {
+      emit(m[1] + m[2]);
+      const h = document.createElement('span');
+      h.className = 'hint';
+      h.textContent = `(${hint})`;
+      box.appendChild(h);
+      rest = m[3];
+    }
+  }
+  if (!blank) { emit(rest); return; }
+  const cut = rest.lastIndexOf(' ') + 1;
+  emit(rest.slice(0, cut));
   const nb = document.createElement('span');
   nb.className = 'nobreak';
-  nb.appendChild(document.createTextNode(text.slice(cut)));
+  nb.appendChild(document.createTextNode(rest.slice(cut)));
   nb.appendChild(blank);
   box.appendChild(nb);
 }
@@ -160,42 +211,21 @@ function showItem() {
   const it = app.items[app.i];
   app.answered = false;
 
-  const hint = app.settings.hints ? it.hint : null;
-  it.hint_shown = hint ? 1 : 0;
-
-  input.value = '';
-  input.readOnly = false;
-  input.className = 'blank';
-
   const box = $('sentence');
   box.textContent = '';
-  app.mirrors = [];
-  it.parts.forEach((part, k) => {
-    if (k === it.blanks) {               // the tail after the last blank
-      // The hint belongs beside the noun whose gender it gives, which is the
-      // word straight after the last blank — not parked at the end of the line.
-      const m = hint && part.match(/^(\s*\S+?)([.,;:!?]*)(\s[\s\S]*|$)/);
-      if (m) {
-        box.appendChild(document.createTextNode(m[1] + m[2]));
-        const h = document.createElement('span');
-        h.className = 'hint';
-        h.textContent = `(${hint})`;
-        box.appendChild(h);
-        box.appendChild(document.createTextNode(m[3]));
-      } else {
-        box.appendChild(document.createTextNode(part));
-      }
-      return;
+  for (let k = 0; k <= it.blanks.length; k++) {
+    const prev = k > 0 ? it.blanks[k - 1] : null;
+    const hint = prev && app.settings.hints ? prev.hint : null;
+    if (prev) prev.hint_shown = hint ? 1 : 0;
+    let blank = null;
+    if (k < it.blanks.length) {
+      blank = inputFor(k);
+      blank.value = '';
+      blank.readOnly = false;
+      blank.className = 'blank';
     }
-    let blank = input;
-    if (k > 0) {
-      blank = document.createElement('span');
-      blank.className = 'mirror';
-      app.mirrors.push(blank);
-    }
-    appendPart(box, part, blank);
-  });
-
+    renderPart(box, it.parts[k], hint, blank);
+  }
   makeTappable(box);
   hideGloss();
 
@@ -204,57 +234,64 @@ function showItem() {
   $('advance').textContent = 'Check';
   $('advance').disabled = false;
 
-  $('counter').textContent = `${app.i + 1} of ${app.items.length}`;
+  $('counter').textContent = `${app.i + 1} of ${app.items.length}`
+    + (it.blanks.length > 1 ? ` · ${it.blanks.length} endings` : '');
   $('progress-bar').style.width = `${(app.i / app.items.length) * 100}%`;
 
-  input.focus();
+  app.inputs[0].focus();
   app.shownAt = performance.now();
 }
 
-/* Typing in the one input fills every blank of the same phrase, because they
-   all take the same ending. */
-input.addEventListener('input', () => {
-  for (const m of app.mirrors) m.textContent = input.value;
-});
-
 function submit() {
   const it = app.items[app.i];
-  const given = input.value;
-  const res = check(given, it.expected);
   const ms = Math.round(performance.now() - app.shownAt);
   const ts = new Date().toISOString();
+  const live = activeInputs();
+  let allRight = true;
+  const wrongCells = [];
 
-  app.attempts.push({
-    ts, num: it.num, cell: it.cell_idx, topic: it.topic_idx,
-    expected: it.expected, given: String(given), correct: res.correct ? 1 : 0,
-    hint_shown: it.hint_shown, ms, error_kind: res.error_kind,
+  it.blanks.forEach((b, k) => {
+    const el = live[k];
+    const res = check(el.value, b.expected);
+    b.result = res;
+    app.attempts.push({
+      ts, num: it.num, bi: k, cell: b.cell_idx, topic: b.topic_idx,
+      expected: b.expected, given: String(el.value), correct: res.correct ? 1 : 0,
+      hint_shown: b.hint_shown, ms, error_kind: res.error_kind,
+    });
+    // empty and junk are recorded but never become evidence about a cell.
+    if (res.error_kind !== 'empty' && res.error_kind !== 'junk') {
+      applyAttempt(app.state, b.cell_idx, b.topic_idx, res.correct, ts);
+    }
+    el.readOnly = true;
+    el.className = 'blank ' + (res.correct ? 'right' : 'wrong');
+    if (res.correct) app.blanksRight++;
+    else { allRight = false; wrongCells.push(b); }
+    app.blanksTotal++;
   });
   store.saveAttempts(app.attempts);
-
-  // empty and junk are recorded but never become evidence about a cell.
-  if (res.error_kind !== 'empty' && res.error_kind !== 'junk') {
-    applyAttempt(app.state, it.cell_idx, it.topic_idx, res.correct, ts);
-  }
-  if (res.correct) app.right++;
+  if (allRight) app.right++;
 
   app.answered = true;
-  input.readOnly = true;
-  const mark = res.correct ? 'right' : 'wrong';
-  input.className = 'blank ' + mark;
-  for (const m of app.mirrors) {
-    m.textContent = it.expected;
-    m.className = 'mirror ' + mark;
-  }
-
-  $('verdict').textContent = res.correct ? 'Right'
-    : res.error_kind === 'empty' ? 'Nothing typed — not counted'
-    : res.error_kind === 'junk' ? 'Not one of the five endings — not counted'
+  const n = it.blanks.length;
+  const got = n - wrongCells.length;
+  $('verdict').textContent = allRight
+    ? (n > 1 ? `All ${n} right` : 'Right')
+    : n > 1 ? `${got} of ${n} right`
+    : wrongCells[0].result.error_kind === 'empty' ? 'Nothing typed — not counted'
+    : wrongCells[0].result.error_kind === 'junk' ? 'Not one of the five endings — not counted'
     : 'Not this one';
-  $('solution').innerHTML = res.correct ? '' : solutionHtml(it);
-  $('explanation').textContent = res.correct ? '' : it.explanation;
-  if (!res.correct) makeTappable($('solution'));
 
-  $('tag').textContent = `${it.cell.name} · ${it.topic.name}`;
+  $('solution').innerHTML = allRight ? '' : solutionHtml(it);
+  $('explanation').innerHTML = allRight ? '' : explainHtml(wrongCells);
+  if (!allRight) makeTappable($('solution'));
+
+  const named = [];
+  for (const b of it.blanks) {
+    const label = `-${b.expected} ${b.cell.name}`;
+    if (!named.includes(label)) named.push(label);
+  }
+  $('tag').textContent = named.join('  ·  ');
   $('tag').hidden = false;
   $('source').textContent = `${it.section[0]} · ${it.section[1]} · sentence ${it.num}`;
   $('feedback').hidden = false;
@@ -269,11 +306,32 @@ function submit() {
   renderMistakes();
 }
 
-const esc = s => String(s).replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+/** The sentence with every ending put back, the missed ones marked. */
+function solutionHtml(it, markIndex = null) {
+  let out = '';
+  it.parts.forEach((p, k) => {
+    out += esc(p);
+    const b = it.blanks[k];
+    if (!b) return;
+    const missed = markIndex === null
+      ? (b.result ? !b.result.correct : false)
+      : k === markIndex;
+    out += `<b class="${missed ? 'missed' : 'got'}">${esc(b.expected)}</b>`;
+  });
+  return out;
+}
 
-/** The sentence with every removed ending put back and marked. */
-function solutionHtml(it) {
-  return it.parts.map(esc).join(`<b>${esc(it.expected)}</b>`);
+function explainHtml(wrong) {
+  const seen = new Set();
+  const out = [];
+  for (const b of wrong) {
+    if (seen.has(b.cell.key)) continue;
+    seen.add(b.cell.key);
+    const name = b.cell.name.endsWith('.') ? b.cell.name : b.cell.name + '.';
+    out.push(`<span class="why"><em>-${esc(b.expected)}, ${esc(name)}</em> ${esc(b.cell.explanation)}</span>`);
+    if (out.length === 2) break;
+  }
+  return out.join('');
 }
 
 function advance() {
@@ -287,7 +345,7 @@ function finishSession() {
   $('counter').textContent = 'done';
   $('question').hidden = true;
   $('summary').hidden = false;
-  $('score').textContent = `${app.right} of ${app.items.length} right`;
+  $('score').textContent = `${app.blanksRight} of ${app.blanksTotal} endings right`;
 
   const moved = CELL_OF
     .map((c, i) => ({ c, d: posteriorMean(app.state.cells[i]) - (app.meanBefore.get(i) ?? 0) }))
@@ -295,10 +353,12 @@ function finishSession() {
     .sort((a, b) => Math.abs(b.d) - Math.abs(a.d))
     .slice(0, 2);
 
-  $('moved').textContent = moved.length
-    ? 'Moved most: ' + moved.map(x =>
-        `${x.c.name} ${x.d > 0 ? '↑' : '↓'}${Math.abs(Math.round(x.d * 100))}`).join(', ')
-    : 'No cell moved much.';
+  $('moved').textContent =
+    `${app.right} of ${app.items.length} sentences had every ending right. `
+    + (moved.length
+      ? 'Moved most: ' + moved.map(x =>
+          `${x.c.name} ${x.d > 0 ? '↑' : '↓'}${Math.abs(Math.round(x.d * 100))}`).join(', ')
+      : 'No cell moved much.');
   $('again').focus();
 }
 
@@ -336,7 +396,7 @@ function renderGrid() {
         const d = byKey.get(`${p}|${k}|${g}`);
         const pct = d.n ? Math.round(d.mean * 100) + '%' : '—';
         out.push(`<td><div class="cell" style="background:${shade(d.mean, d.n)}"
-            title="${esc(d.cell.name)} · ${pct} · ${d.n} scored · ${d.available} sentences">
+            title="${esc(d.cell.name)} · ${pct} · ${d.n} answered · ${d.available} blanks in the bank">
             <span class="end">-${d.cell.ending}</span>
             <span class="n">${d.n ? pct + ' · ' + d.n : '·'}</span></div></td>`);
       }
@@ -354,7 +414,7 @@ function renderGrid() {
       const w = d.n ? pct : 0;
       return `<tr>
         <th>${esc(d.topic.name)}<small>${esc(d.topic.detail)}</small></th>
-        <td class="bar" title="${d.available} sentences"><span class="track"><span
+        <td class="bar" title="${d.available} blanks in the bank"><span class="track"><span
             style="width:${w}%;background:${shade(d.mean, d.n)}"></span></span></td>
         <td class="pct">${d.n ? pct + '%' : '—'}</td>
         <td class="num">${d.n}</td></tr>`;
@@ -372,7 +432,7 @@ function renderMistakes() {
     return;
   }
   const body = rows.map(r => `<tr>
-      <td class="sent">${r.item ? solutionHtml(r.item) : '—'}</td>
+      <td class="sent">${r.item ? solutionHtml(r.item, r.bi ?? 0) : '—'}</td>
       <td class="given">${esc(r.given) || '—'} → ${esc(r.expected)}</td>
       <td class="cellname">${r.cell ? esc(r.cell.name) : ''}</td>
       <td class="when">${when(r.ts)}</td></tr>`).join('');
@@ -397,32 +457,26 @@ function show(screen) {
   $(`screen-${screen}`).classList.add('active');
   for (const t of document.querySelectorAll('.tab'))
     t.setAttribute('aria-selected', String(t.dataset.screen === screen));
-  if (screen === 'practice' && !app.answered && $('summary').hidden) input.focus();
+  if (screen === 'practice' && !app.answered && $('summary').hidden) app.inputs[0]?.focus();
 }
 
 for (const t of document.querySelectorAll('.tab')) {
   t.addEventListener('click', () => show(t.dataset.screen));
 }
 
-input.addEventListener('keydown', e => {
-  if (e.key !== 'Enter') return;
-  e.preventDefault();
-  e.stopPropagation();   // the last Enter must not also reach the restart handler
-  if (app.answered) advance(); else submit();
-});
 // Keep Enter working after a tap elsewhere on the page.
 document.addEventListener('keydown', e => {
   if (e.key !== 'Enter') return;
   if (!$('screen-practice').classList.contains('active')) return;
-  if (document.activeElement === input || $('settings').open) return;
+  if ($('settings').open) return;
+  if (app.inputs.includes(document.activeElement)) return;
   if (!$('summary').hidden) { e.preventDefault(); startSession(); return; }
   e.preventDefault();
   if (app.answered) advance(); else submit();
 });
 $('advance').addEventListener('click', () => {
-  if (app.answered) advance(); else submit();
-  // Re-focusing inside the click gesture reopens the phone keyboard.
-  if (!app.answered) input.focus();
+  if (app.answered) { advance(); return; }
+  submit();
 });
 
 $('again').addEventListener('click', startSession);
@@ -434,10 +488,12 @@ $('settings-open').addEventListener('click', () => {
   const acc = scored.length
     ? Math.round(100 * scored.filter(a => a.correct).length / scored.length) : 0;
   $('stats').textContent =
-    `${scored.length} scored attempts over ${days} day${days === 1 ? '' : 's'}, ${acc}% right.`;
+    `${scored.length} endings answered over ${days} day${days === 1 ? '' : 's'}, ${acc}% right.`;
   const seen = new Set(app.attempts.map(a => a.num)).size;
+  const blanks = ITEMS.reduce((n, r) => n + r[2].length, 0);
   $('bank').textContent =
-    `${ITEMS.length.toLocaleString('en')} sentences in the bank, ${seen.toLocaleString('en')} seen at least once.`;
+    `${ITEMS.length.toLocaleString('en')} sentences holding ${blanks.toLocaleString('en')} endings; `
+    + `${seen.toLocaleString('en')} sentences seen at least once.`;
   const sw = navigator.serviceWorker?.controller ? 'cached offline' : 'not cached yet';
   $('build').textContent = `Build ${APP_VERSION} — ${sw}.`;
   $('settings').showModal();

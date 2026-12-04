@@ -6,7 +6,7 @@
  * immediately.
  */
 
-const CACHE = 'adjektivendungen-v9';
+const CACHE = 'adjektivendungen-v10';
 
 const SHELL = [
   './',

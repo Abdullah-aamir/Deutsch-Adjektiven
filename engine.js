@@ -1,8 +1,13 @@
 /* engine.js — selection, scoring, storage, reporting.
  *
  * No part of this file decides what a correct ending is. It decides which
- * sentence to put in front of you; the answer travels with the sentence and
+ * sentence to put in front of you; every answer travels with the sentence and
  * was looked up in the tables in data.js when the bank was built.
+ *
+ * A sentence holds one blank for every adjective whose ending depends on the
+ * case, the gender or the word in front of it — 2.6 of them on average. Each
+ * blank is its own exercise, with its own cell, its own category and its own
+ * line in the log, so one sentence can train four cells at once.
  */
 
 import {
@@ -10,10 +15,10 @@ import {
 } from './data.js';
 import { ITEMS, CELLS, TOPICS, SECTIONS } from './sentences.js';
 
-export const LAMBDA = 0.98;           // forgetting factor, ~50 attempts of memory
-export const SESSION_LENGTH = 20;
+export const LAMBDA = 0.98;            // forgetting factor, ~50 attempts of memory
+export const SESSION_LENGTH = 20;      // sentences, not blanks
 export const ITEM_REPEAT_WINDOW = 400; // sentences not to show again yet
-export const CELL_SPACING = 4;         // don't test the same cell twice inside this
+export const CELL_SPACING = 4;         // don't aim at the same cell twice inside this
 
 /* ===========================================================================
  * Random numbers. Seedable, so the tests are deterministic.
@@ -60,48 +65,61 @@ export function betaVariate(alpha, beta, rng) {
 /* ===========================================================================
  * The bank, indexed once at load.
  * ======================================================================== */
-const I_NUM = 0, I_TEXT = 1, I_END = 2, I_CELL = 3, I_TOPIC = 4, I_SEC = 5, I_HINT = 6;
+const I_NUM = 0, I_TEXT = 1, I_BLANKS = 2, I_SEC = 3;
+const B_END = 0, B_CELL = 1, B_TOPIC = 2, B_HINT = 3;
 
 export const CELL_OF = CELLS.map(k => CELL_BY_KEY.get(k));
 export const TOPIC_OF = TOPICS.map(k => TOPIC_BY_KEY.get(k));
 
-export const byCell = CELLS.map(() => []);
+export const byCell = CELLS.map(() => []);                 // items holding that cell
 export const byCellTopic = CELLS.map(() => TOPICS.map(() => []));
 export const topicsOfCell = CELLS.map(() => []);
 export const itemByNum = new Map();
+export const cellCounts = CELLS.map(() => 0);              // blanks, not items
+export const topicCounts = TOPICS.map(() => 0);
 
 ITEMS.forEach((row, i) => {
-  byCell[row[I_CELL]].push(i);
-  byCellTopic[row[I_CELL]][row[I_TOPIC]].push(i);
   itemByNum.set(row[I_NUM], i);
+  const cells = new Set(), pairs = new Set();
+  for (const b of row[I_BLANKS]) {
+    cellCounts[b[B_CELL]]++;
+    topicCounts[b[B_TOPIC]]++;
+    cells.add(b[B_CELL]);
+    pairs.add(b[B_CELL] + ':' + b[B_TOPIC]);
+  }
+  for (const c of cells) byCell[c].push(i);
+  for (const p of pairs) {
+    const [c, t] = p.split(':').map(Number);
+    byCellTopic[c][t].push(i);
+  }
 });
 byCellTopic.forEach((topics, c) => {
   topics.forEach((list, t) => { if (list.length) topicsOfCell[c].push(t); });
 });
-
-export const cellCounts = byCell.map(l => l.length);
-export const topicCounts = TOPICS.map((_, t) => ITEMS.filter(r => r[I_TOPIC] === t).length);
+export const itemCounts = byCell.map(l => l.length);
 
 /** Turn a bank row into the object the screen needs. */
-export function buildItem(index) {
+export function buildItem(index, targetCell = null) {
   const row = ITEMS[index];
-  const cell = CELL_OF[row[I_CELL]];
   const parts = row[I_TEXT].split('~');
+  const blanks = row[I_BLANKS].map((b, i) => ({
+    i,
+    expected: b[B_END],
+    cell_idx: b[B_CELL],
+    topic_idx: b[B_TOPIC],
+    cell: CELL_OF[b[B_CELL]],
+    topic: TOPIC_OF[b[B_TOPIC]],
+    hint: b[B_HINT] ? HINT_ARTICLE[CELL_OF[b[B_CELL]].gn] : null,
+    hint_shown: 0,
+  }));
   return {
     index,
     num: row[I_NUM],
-    parts,                                  // n+1 text pieces around n blanks
-    blanks: parts.length - 1,
-    expected: row[I_END],
-    cell_idx: row[I_CELL],
-    topic_idx: row[I_TOPIC],
-    cell,
-    topic: TOPIC_OF[row[I_TOPIC]],
+    parts,                                   // n+1 text pieces around n blanks
+    blanks,
+    target: targetCell,                      // the cell this sentence was drawn for
     section: SECTIONS[row[I_SEC]],
-    explanation: cell.explanation,
-    hint: row[I_HINT] ? HINT_ARTICLE[cell.gn] : null,
-    hint_shown: 0,
-    full_sentence: row[I_TEXT].split('~').join(row[I_END]),
+    full_sentence: parts.map((p, i) => p + (blanks[i] ? blanks[i].expected : '')).join(''),
   };
 }
 
@@ -129,7 +147,7 @@ function bump(s, correct, ts) {
   s.last_seen = ts;
 }
 
-/** Apply one scored attempt to both axes. empty and junk never reach here. */
+/** Apply one scored blank to both axes. empty and junk never reach here. */
 export function applyAttempt(state, cellIdx, topicIdx, correct, ts) {
   bump(state.cells[cellIdx], correct, ts);
   if (topicIdx != null && state.topics[topicIdx]) bump(state.topics[topicIdx], correct, ts);
@@ -181,24 +199,25 @@ export function nextTopic(state, cellIdx, rng = defaultRng) {
 }
 
 /**
- * One sentence. The weakest cell decides the grammar, the weakest topic
- * within that cell decides the construction, and the sentence itself is drawn
- * at random from everything the bank holds for that pair.
+ * One sentence. The weakest cell decides the grammar, the weakest category
+ * within that cell decides the construction, and the sentence is drawn at
+ * random from everything the bank holds for that pair. Whatever else the
+ * sentence happens to contain gets practised too.
  */
 export function nextIndex(state, seen, recentCells, rng = defaultRng) {
   const avoid = new Set(recentCells.slice(-CELL_SPACING));
   for (let tries = 0; tries < 60; tries++) {
-    const cellIdx = nextCell(state, rng, avoid.size < CELLS.length ? avoid : null);
+    const cellIdx = nextCell(state, rng, avoid);
     const topicIdx = nextTopic(state, cellIdx, rng);
     for (const pool of [byCellTopic[cellIdx][topicIdx], byCell[cellIdx]]) {
       const fresh = pool.filter(i => !seen.has(i));
-      if (fresh.length) return pick(fresh, rng);
+      if (fresh.length) return { index: pick(fresh, rng), cell: cellIdx };
     }
   }
   // Every sentence for every weak cell has been seen recently: take the
   // weakest cell and allow a repeat rather than fail.
   const cellIdx = nextCell(state, rng, null);
-  return pick(byCell[cellIdx], rng);
+  return { index: pick(byCell[cellIdx], rng), cell: cellIdx };
 }
 
 /** A whole session, drawn up front so nothing is computed while you wait. */
@@ -211,16 +230,16 @@ export function generateSession(state, attempts, n = SESSION_LENGTH, rng = defau
   const cells = [];
   const items = [];
   for (let k = 0; k < n; k++) {
-    const i = nextIndex(state, seen, cells, rng);
-    seen.add(i);
-    cells.push(ITEMS[i][I_CELL]);
-    items.push(buildItem(i));
+    const { index, cell } = nextIndex(state, seen, cells, rng);
+    seen.add(index);
+    cells.push(cell);
+    items.push(buildItem(index, cell));
   }
   return items;
 }
 
 /* ===========================================================================
- * Answer checking. The blank holds an ending, so the answer space is five
+ * Answer checking. A blank holds an ending, so the answer space is five
  * strings and none of them needs a key the learner does not have.
  * ======================================================================== */
 export const VALID_ENDINGS = new Set(['e', 'en', 'er', 'es', 'em']);
@@ -235,13 +254,13 @@ export function check(given, expected) {
 }
 
 /* ===========================================================================
- * Storage. localStorage, compact rows for the attempts log.
+ * Storage. localStorage, compact rows, one row per blank.
  * ======================================================================== */
-const KEY_ATTEMPTS = 'aet.attempts.v2';
-const KEY_SETTINGS = 'aet.settings.v2';
-const MAX_ATTEMPTS = 20000;
+const KEY_ATTEMPTS = 'aet.attempts.v3';
+const KEY_SETTINGS = 'aet.settings.v3';
+const MAX_ATTEMPTS = 40000;
 
-const FIELDS = ['ts', 'num', 'cell', 'topic', 'expected', 'given', 'correct',
+const FIELDS = ['ts', 'num', 'bi', 'cell', 'topic', 'expected', 'given', 'correct',
   'hint_shown', 'ms', 'error_kind'];
 
 const toRow = a => FIELDS.map(f => a[f]);
@@ -260,8 +279,8 @@ export const store = {
     try {
       localStorage.setItem(KEY_ATTEMPTS, JSON.stringify(trimmed.map(toRow)));
     } catch (e) {
-      console.warn('storage full, keeping the last 5000 attempts', e);
-      localStorage.setItem(KEY_ATTEMPTS, JSON.stringify(trimmed.slice(-5000).map(toRow)));
+      console.warn('storage full, keeping the last 10000 attempts', e);
+      localStorage.setItem(KEY_ATTEMPTS, JSON.stringify(trimmed.slice(-10000).map(toRow)));
     }
   },
   loadSettings() {
@@ -270,7 +289,7 @@ export const store = {
   saveSettings(s) { localStorage.setItem(KEY_SETTINGS, JSON.stringify(s)); },
   exportAll() {
     return JSON.stringify({
-      version: 2,
+      version: 3,
       exported: new Date().toISOString(),
       attempts: this.loadAttempts(),
       settings: this.loadSettings(),

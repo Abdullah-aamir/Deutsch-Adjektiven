@@ -113,7 +113,7 @@ main { max-width: 56rem; margin: 0 auto; padding: 0 clamp(.8rem, 4vw, 2rem) 4rem
 
 .blank, .mirror {
   font: inherit; font-family: var(--serif);
-  width: 2.9ch; min-width: 2.9ch;
+  width: 2.5ch; min-width: 2.5ch;
   padding: 0; margin: 0;
   text-align: center; color: var(--accent);
   background: transparent; border: 0;
@@ -152,15 +152,20 @@ main { max-width: 56rem; margin: 0 auto; padding: 0 clamp(.8rem, 4vw, 2rem) 4rem
 .gloss-en { margin: 0; font-size: .86rem; line-height: 1.45; color: var(--ink-soft); }
 .hint { font-family: var(--serif); color: var(--ink-faint); font-size: .66em; margin-left: .45em; }
 
-.tag { text-align: center; margin: .5rem 0 0; font-size: .74rem; letter-spacing: .08em;
-       text-transform: uppercase; color: var(--ink-faint); }
+.tag { text-align: center; margin: .5rem 0 0; font-size: .7rem; letter-spacing: .06em;
+       text-transform: uppercase; color: var(--ink-faint); line-height: 1.7; }
 
 .feedback { text-align: center; margin: 1.6rem auto 0; max-width: 34rem; }
 .verdict { margin: 0 0 .5rem; font-size: .74rem; letter-spacing: .09em;
            text-transform: uppercase; color: var(--ink-faint); }
 .solution { font-family: var(--serif); font-size: 1.08rem; margin: 0 0 .7rem; color: var(--ink); }
-.solution b { color: var(--hit); font-weight: 600; }
+.solution b { font-weight: 600; }
+.solution b.got { color: var(--hit); }
+.solution b.missed { color: var(--miss); border-bottom: 2px solid var(--miss); }
 .explanation { margin: 0; font-size: .92rem; line-height: 1.55; color: var(--ink-soft); }
+.explanation .why { display: block; }
+.explanation .why + .why { margin-top: .5rem; padding-top: .5rem; border-top: 1px solid var(--rule); }
+.explanation em { font-style: normal; font-weight: 600; color: var(--ink); }
 .source { margin: .8rem 0 0; font-size: .76rem; color: var(--ink-faint); }
 
 .advance-row { display: flex; justify-content: center; margin: 2.2rem 0 0; }
@@ -241,7 +246,8 @@ table.mistakes th {
 }
 table.mistakes td { padding: .55rem .5rem; border-bottom: 1px solid var(--rule); vertical-align: baseline; }
 table.mistakes td.sent { font-family: var(--serif); }
-table.mistakes td.sent b { color: var(--hit); font-weight: 600; }
+table.mistakes td.sent b { font-weight: 600; color: var(--ink-faint); }
+table.mistakes td.sent b.missed { color: var(--miss); border-bottom: 2px solid var(--miss); }
 table.mistakes td.given { color: var(--miss); font-family: var(--mono); font-size: .85rem; white-space: nowrap; }
 table.mistakes td.cellname { color: var(--ink-faint); font-size: .76rem; }
 table.mistakes td.when { color: var(--ink-faint); font-size: .78rem; white-space: nowrap; text-align: right; }
