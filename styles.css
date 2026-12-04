@@ -102,16 +102,16 @@ main { max-width: 56rem; margin: 0 auto; padding: 0 clamp(.8rem, 4vw, 2rem) 4rem
 .counter { margin: .55rem 0 0; font-size: .74rem; letter-spacing: .09em;
            text-transform: uppercase; color: var(--ink-faint); font-variant-numeric: tabular-nums; }
 
-.question { padding: clamp(2rem, 9vh, 5rem) 0 0; }
+.question { padding: clamp(2rem, 8vh, 4.5rem) 0 0; }
 
 .sentence {
   font-family: var(--serif);
-  font-size: clamp(1.5rem, 4.6vw, 2.3rem);
-  line-height: 1.5; margin: 0; text-align: center;
+  font-size: clamp(1.35rem, 4.2vw, 2.1rem);
+  line-height: 1.55; margin: 0; text-align: center;
   text-wrap: balance; word-spacing: .02em;
 }
 
-.blank {
+.blank, .mirror {
   font: inherit; font-family: var(--serif);
   width: 2.9ch; min-width: 2.9ch;
   padding: 0; margin: 0;
@@ -121,21 +121,26 @@ main { max-width: 56rem; margin: 0 auto; padding: 0 clamp(.8rem, 4vw, 2rem) 4rem
   border-radius: 0; outline: none;
   caret-color: var(--accent);
 }
+.mirror { display: inline-block; }
 .blank:focus { border-bottom-color: var(--accent); }
-.blank.right { color: var(--hit); border-bottom-color: var(--hit); background: var(--good-bg); }
-.blank.wrong { color: var(--miss); border-bottom-color: var(--miss); background: var(--bad-bg); }
+.blank.right, .mirror.right { color: var(--hit); border-bottom-color: var(--hit); background: var(--good-bg); }
+.blank.wrong, .mirror.wrong { color: var(--miss); border-bottom-color: var(--miss); background: var(--bad-bg); }
 
 .nobreak { white-space: nowrap; }
 .hint { font-family: var(--serif); color: var(--ink-faint); font-size: .66em; margin-left: .45em; }
 
-.feedback { text-align: center; margin: 2.2rem auto 0; max-width: 34rem; }
+.tag { text-align: center; margin: 1.1rem 0 0; font-size: .74rem; letter-spacing: .08em;
+       text-transform: uppercase; color: var(--ink-faint); }
+
+.feedback { text-align: center; margin: 1.6rem auto 0; max-width: 34rem; }
 .verdict { margin: 0 0 .5rem; font-size: .74rem; letter-spacing: .09em;
            text-transform: uppercase; color: var(--ink-faint); }
 .solution { font-family: var(--serif); font-size: 1.08rem; margin: 0 0 .7rem; color: var(--ink); }
 .solution b { color: var(--hit); font-weight: 600; }
 .explanation { margin: 0; font-size: .92rem; line-height: 1.55; color: var(--ink-soft); }
+.source { margin: .8rem 0 0; font-size: .76rem; color: var(--ink-faint); }
 
-.advance-row { display: flex; justify-content: center; margin: 2.4rem 0 0; }
+.advance-row { display: flex; justify-content: center; margin: 2.2rem 0 0; }
 .advance {
   min-height: 3rem; min-width: 11rem; font-size: 1rem;
   border-radius: 10px; padding: .7rem 1.6rem;
@@ -155,9 +160,11 @@ kbd {
 .score { font-family: var(--serif); font-size: clamp(1.6rem, 5vw, 2.4rem); margin: 0 0 .6rem; }
 .moved { color: var(--ink-soft); margin: 0 0 2rem; font-size: .95rem; line-height: 1.6; }
 
-/* ────────────────────────────── grid ────────────────────────────── */
+/* ──────────────────────────── progress ──────────────────────────── */
 .lede { margin: 1.8rem 0 1.4rem; color: var(--ink-soft); font-size: .9rem;
         line-height: 1.6; max-width: 40rem; }
+.section-head { font-size: 1rem; margin: 2.6rem 0 0; padding-top: 1.6rem;
+                border-top: 1px solid var(--rule); }
 
 .table-block { margin-bottom: 2.2rem; }
 .table-block h3 { font-size: .78rem; letter-spacing: .09em; text-transform: uppercase;
@@ -184,6 +191,25 @@ table.grid td { padding: 0; }
 .swatch { width: 1.4rem; height: .62rem; border-radius: 3px; display: inline-block; }
 .legend-note { margin-left: auto; }
 
+/* categories */
+table.topics { width: 100%; border-collapse: collapse; }
+table.topics th {
+  text-align: left; font-weight: 500; font-size: .92rem; padding: .5rem .6rem .5rem 0;
+  border-bottom: 1px solid var(--rule); width: 14rem;
+}
+table.topics th small { display: block; font-size: .74rem; color: var(--ink-faint);
+                        font-weight: 400; margin-top: .1rem; line-height: 1.35; }
+table.topics td { border-bottom: 1px solid var(--rule); padding: .5rem .6rem; }
+table.topics td.bar { width: auto; }
+table.topics td.bar .track { display: block; height: .62rem; border-radius: 3px;
+                             background: var(--rule); overflow: hidden; }
+table.topics td.bar .track span { display: block; height: 100%; border-radius: 3px;
+                                  background: var(--mid); transition: width .3s ease; }
+table.topics td.pct { width: 3.4rem; text-align: right; font-size: .82rem;
+                      font-variant-numeric: tabular-nums; }
+table.topics td.num { width: 3rem; text-align: right; font-size: .76rem;
+                      color: var(--ink-faint); font-variant-numeric: tabular-nums; }
+
 /* ──────────────────────────── mistakes ──────────────────────────── */
 table.mistakes { width: 100%; border-collapse: collapse; font-size: .9rem; }
 table.mistakes th {
@@ -194,6 +220,7 @@ table.mistakes td { padding: .55rem .5rem; border-bottom: 1px solid var(--rule);
 table.mistakes td.sent { font-family: var(--serif); }
 table.mistakes td.sent b { color: var(--hit); font-weight: 600; }
 table.mistakes td.given { color: var(--miss); font-family: var(--mono); font-size: .85rem; white-space: nowrap; }
+table.mistakes td.cellname { color: var(--ink-faint); font-size: .76rem; }
 table.mistakes td.when { color: var(--ink-faint); font-size: .78rem; white-space: nowrap; text-align: right; }
 
 .empty { color: var(--ink-faint); font-size: .92rem; padding: 2.5rem 0; text-align: center; }
@@ -213,44 +240,7 @@ dialog .row.buttons { flex-wrap: wrap; gap: .45rem; }
 dialog small { color: var(--ink-faint); font-size: .8rem; display: block; margin-top: .25rem; }
 dialog .small { color: var(--ink-faint); font-size: .78rem; margin: 1rem 0; }
 dialog form { text-align: right; margin-top: .4rem; }
-
-@media (max-width: 520px) {
-  table.grid th.row-head { width: 3.4rem; font-size: .62rem; }
-  .cell .end { font-size: .92rem; }
-  .legend-note { display: none; }
-  table.mistakes td.when { display: none; }
-  table.mistakes th:last-child { display: none; }
-}
-
-@media (max-width: 520px) {
-  .question { padding-top: clamp(1.2rem, 5vh, 2.5rem); }
-  .advance-row { margin-top: 1.8rem; }
-  .advance { width: 100%; max-width: 22rem; }
-  .feedback { margin-top: 1.6rem; }
-}
-
-/* ── provenance + AI settings ─────────────────────────────────────────── */
-.provenance {
-  margin: 1.1rem 0 0; font-size: .78rem; color: var(--ink-faint);
-  display: flex; gap: .6rem; align-items: baseline; justify-content: center;
-  flex-wrap: wrap;
-}
-button.linky {
-  appearance: none; background: none; border: 0; padding: 0; cursor: pointer;
-  font: inherit; color: var(--ink-faint); text-decoration: underline;
-  text-underline-offset: 2px;
-}
-button.linky:hover { color: var(--miss); }
-
-dialog .field { display: grid; gap: .22rem; margin: .7rem 0; font-size: .82rem; }
-dialog .field span { color: var(--ink-soft); }
-dialog .field input, dialog .field select {
-  font: inherit; font-size: .85rem; padding: .45rem .55rem;
-  border: 1px solid var(--rule); border-radius: 7px;
-  background: var(--paper); color: var(--ink); width: 100%;
-}
-.gauge { height: 6px; background: var(--rule); border-radius: 3px; margin: 1rem 0 .4rem; overflow: hidden; }
-#pool-bar { height: 100%; width: 0; background: var(--hit); transition: width .3s ease; }
+dialog .build { color: var(--ink-faint); font-size: .72rem; margin: .8rem 0 0; }
 
 /* The settings control must be a real target on a phone, not a 12px glyph. */
 #settings-open { display: inline-flex; align-items: center; gap: .4rem; }
@@ -261,4 +251,18 @@ dialog .field input, dialog .field select {
   .topbar button.ghost, .tab { min-height: 44px; }
   #settings-open { min-width: 44px; justify-content: center; }
 }
-dialog .build { color: var(--ink-faint); font-size: .72rem; margin: .8rem 0 0; }
+
+@media (max-width: 520px) {
+  table.grid th.row-head { width: 3.4rem; font-size: .62rem; }
+  .cell .end { font-size: .92rem; }
+  .legend-note { display: none; }
+  table.mistakes td.when, table.mistakes td.cellname { display: none; }
+  table.mistakes th:nth-child(3), table.mistakes th:nth-child(4) { display: none; }
+  table.topics th { width: 9rem; }
+  table.topics td.num { display: none; }
+
+  .question { padding-top: clamp(1.2rem, 5vh, 2.5rem); }
+  .advance-row { margin-top: 1.8rem; }
+  .advance { width: 100%; max-width: 22rem; }
+  .feedback { margin-top: 1.4rem; }
+}

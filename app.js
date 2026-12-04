@@ -1,19 +1,21 @@
-/* app.js — the three screens. All state lives in localStorage; nothing is
-   fetched, so every screen works with the aeroplane mode on. */
+/* app.js — the three screens. Everything lives in localStorage and the
+   sentence bank ships with the app, so every screen works with the aeroplane
+   mode on and nothing is ever fetched. */
 
-import { CELLS } from './data.js';
 import {
-  store, rebuildState, generateItem, nextCell, check, applyAttempt,
-  posteriorMean, gridData, mistakes, SESSION_LENGTH,
+  CASES, GENDERS, PATTERN_KEYS, PATTERN_LABEL, CASE_LABEL, CASE_SHORT, GENDER_LABEL,
+} from './data.js';
+import {
+  store, rebuildState, generateSession, check, applyAttempt, posteriorMean,
+  gridData, topicData, mistakes, buildItem, itemByNum,
+  SESSION_LENGTH, ITEMS, CELL_OF, TOPIC_OF,
 } from './engine.js';
-import { pool, LOW_WATER } from './pool.js';
-import { refill, testConnection, loadConfig, saveConfig, isConfigured, PROVIDERS } from './ai.js';
 
 const $ = id => document.getElementById(id);
 
-/* Shown in Settings so you can tell at a glance which build is deployed —
-   an installed PWA can serve a cached older one. Keep in step with sw.js. */
-const APP_VERSION = 'v7';
+/* Shown in Settings so you can tell at a glance which build is deployed — an
+   installed PWA can serve a cached older one. Keep in step with sw.js. */
+const APP_VERSION = 'v8';
 
 const app = {
   attempts: store.loadAttempts(),
@@ -24,44 +26,31 @@ const app = {
   answered: false,
   shownAt: 0,
   right: 0,
+  mirrors: [],
   meanBefore: new Map(),
 };
 app.state = rebuildState(app.attempts);
 
+/* The one input element, reused for every sentence: moving it keeps the focus
+   and the phone keyboard up, where building a new one each time would not. */
+const input = document.createElement('input');
+input.id = 'answer';
+input.className = 'blank';
+input.type = 'text';
+input.maxLength = 4;
+Object.assign(input, {
+  inputMode: 'latin', autocomplete: 'off', autocapitalize: 'off', spellcheck: false,
+});
+input.setAttribute('autocorrect', 'off');
+input.setAttribute('enterkeyhint', 'go');
+input.setAttribute('aria-label', 'adjective ending');
+
 /* ===========================================================================
  * Practice
  * ======================================================================== */
-/**
- * One item. The selector picks the cell you are worst at; if the pool holds a
- * model-written item for that cell we use it, otherwise the static generator
- * makes one. That fallback is why the app works on a plane, with no key, and
- * when the model is unreachable.
- */
-function nextItem(batch) {
-  const opts = { hints: app.settings.hints };
-  const useAi = isConfigured();
-  for (let tries = 0; tries < 40; tries++) {
-    const cell = nextCell(app.state, Math.random);
-    if (useAi) {
-      const fromPool = pool.take(cell.id);
-      if (fromPool) return fromPool;
-    }
-    const item = generateItem(cell, app.attempts, batch, Math.random, opts, true);
-    if (item) return item;
-  }
-  return generateItem(nextCell(app.state, Math.random), app.attempts, batch, Math.random, opts, false);
-}
-
 function startSession() {
-  app.meanBefore = new Map(CELLS.map(c => [c.id, posteriorMean(app.state[c.id])]));
-  const batch = [];
-  app.items = [];
-  for (let i = 0; i < SESSION_LENGTH; i++) {
-    const item = nextItem(batch);
-    batch.push({ frame_id: item.frame_id, noun_id: item.noun_id, cell_id: item.cell_id });
-    app.items.push(item);
-  }
-  maybeRefill();
+  app.meanBefore = new Map(CELL_OF.map((c, i) => [i, posteriorMean(app.state.cells[i])]));
+  app.items = generateSession(app.state, app.attempts, SESSION_LENGTH, Math.random);
   app.i = 0;
   app.right = 0;
   $('summary').hidden = true;
@@ -69,26 +58,59 @@ function startSession() {
   showItem();
 }
 
+/** Keep a stem and its blank on the same line. */
+function appendPart(box, text, blank) {
+  const cut = text.lastIndexOf(' ') + 1;
+  if (cut > 0) box.appendChild(document.createTextNode(text.slice(0, cut)));
+  const nb = document.createElement('span');
+  nb.className = 'nobreak';
+  nb.appendChild(document.createTextNode(text.slice(cut)));
+  nb.appendChild(blank);
+  box.appendChild(nb);
+}
+
 function showItem() {
   const it = app.items[app.i];
   app.answered = false;
 
-  // Keep the adjective stem and the blank on the same line.
-  const cut = it.prompt_before.lastIndexOf(' ') + 1;
-  $('before').textContent = it.prompt_before.slice(0, cut);
-  $('stem').textContent = it.prompt_before.slice(cut);
-  $('after').textContent = it.prompt_after;
   const hint = app.settings.hints ? it.hint : null;
   it.hint_shown = hint ? 1 : 0;
-  $('hint').textContent = hint ? `(${hint})` : '';
 
-  const input = $('answer');
   input.value = '';
   input.readOnly = false;
   input.className = 'blank';
+
+  const box = $('sentence');
+  box.textContent = '';
+  app.mirrors = [];
+  it.parts.forEach((part, k) => {
+    if (k === it.blanks) {               // the tail after the last blank
+      // The hint belongs beside the noun whose gender it gives, which is the
+      // word straight after the last blank — not parked at the end of the line.
+      const m = hint && part.match(/^(\s*\S+?)([.,;:!?]*)(\s[\s\S]*|$)/);
+      if (m) {
+        box.appendChild(document.createTextNode(m[1] + m[2]));
+        const h = document.createElement('span');
+        h.className = 'hint';
+        h.textContent = `(${hint})`;
+        box.appendChild(h);
+        box.appendChild(document.createTextNode(m[3]));
+      } else {
+        box.appendChild(document.createTextNode(part));
+      }
+      return;
+    }
+    let blank = input;
+    if (k > 0) {
+      blank = document.createElement('span');
+      blank.className = 'mirror';
+      app.mirrors.push(blank);
+    }
+    appendPart(box, part, blank);
+  });
+
+  $('tag').hidden = true;
   $('feedback').hidden = true;
-  $('provenance').hidden = true;
-  $('flag').hidden = false;
   $('advance').textContent = 'Check';
   $('advance').disabled = false;
 
@@ -99,56 +121,51 @@ function showItem() {
   app.shownAt = performance.now();
 }
 
+/* Typing in the one input fills every blank of the same phrase, because they
+   all take the same ending. */
+input.addEventListener('input', () => {
+  for (const m of app.mirrors) m.textContent = input.value;
+});
+
 function submit() {
   const it = app.items[app.i];
-  const input = $('answer');
   const given = input.value;
   const res = check(given, it.expected);
   const ms = Math.round(performance.now() - app.shownAt);
   const ts = new Date().toISOString();
 
-  const attempt = {
-    ts, cell_id: it.cell_id, frame_id: it.frame_id, noun_id: it.noun_id,
-    adj_id: it.adj_id, prompt: it.full_sentence, expected: it.expected,
-    given: String(given), correct: res.correct ? 1 : 0,
+  app.attempts.push({
+    ts, num: it.num, cell: it.cell_idx, topic: it.topic_idx,
+    expected: it.expected, given: String(given), correct: res.correct ? 1 : 0,
     hint_shown: it.hint_shown, ms, error_kind: res.error_kind,
-    adj_lemma: it.adj_lemma || null,
-    source: it.source || 'static',
-    trust: it.trust || 'verified',
-  };
-  app.attempts.push(attempt);
+  });
   store.saveAttempts(app.attempts);
 
   // empty and junk are recorded but never become evidence about a cell.
   if (res.error_kind !== 'empty' && res.error_kind !== 'junk') {
-    applyAttempt(app.state, it.cell_id, res.correct, ts);
+    applyAttempt(app.state, it.cell_idx, it.topic_idx, res.correct, ts);
   }
   if (res.correct) app.right++;
 
   app.answered = true;
   input.readOnly = true;
-  input.className = 'blank ' + (res.correct ? 'right' : 'wrong');
+  const mark = res.correct ? 'right' : 'wrong';
+  input.className = 'blank ' + mark;
+  for (const m of app.mirrors) {
+    m.textContent = it.expected;
+    m.className = 'mirror ' + mark;
+  }
 
   $('verdict').textContent = res.correct ? 'Right'
     : res.error_kind === 'empty' ? 'Nothing typed — not counted'
     : res.error_kind === 'junk' ? 'Not one of the five endings — not counted'
     : 'Not this one';
-  $('solution').innerHTML = res.correct ? ''
-    : it.prompt_before.replace(/</g, '&lt;') + '<b>' + it.expected + '</b>'
-      + it.prompt_after.replace(/</g, '&lt;');
+  $('solution').innerHTML = res.correct ? '' : solutionHtml(it);
   $('explanation').textContent = res.correct ? '' : it.explanation;
-  const prov = $('provenance');
-  if (!res.correct && it.source === 'ai') {
-    prov.querySelector('span').textContent = it.trust === 'verified'
-      ? 'Model-written sentence. The ending is from the table, so it is right.'
-      : 'Model-written sentence. The ending is from the table; the noun\u2019s gender is the model\u2019s claim.';
-    prov.hidden = false;
-    app.flagged = it;
-  } else {
-    prov.hidden = true;
-    app.flagged = null;
-  }
 
+  $('tag').textContent = `${it.cell.name} · ${it.topic.name}`;
+  $('tag').hidden = false;
+  $('source').textContent = `${it.section[0]} · ${it.section[1]} · sentence ${it.num}`;
   $('feedback').hidden = false;
 
   const btn = $('advance');
@@ -159,6 +176,13 @@ function submit() {
 
   renderGrid();
   renderMistakes();
+}
+
+const esc = s => String(s).replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+
+/** The sentence with every removed ending put back and marked. */
+function solutionHtml(it) {
+  return it.parts.map(esc).join(`<b>${esc(it.expected)}</b>`);
 }
 
 function advance() {
@@ -174,33 +198,22 @@ function finishSession() {
   $('summary').hidden = false;
   $('score').textContent = `${app.right} of ${app.items.length} right`;
 
-  const moved = CELLS
-    .map(c => ({ c, d: posteriorMean(app.state[c.id]) - (app.meanBefore.get(c.id) ?? 0) }))
+  const moved = CELL_OF
+    .map((c, i) => ({ c, d: posteriorMean(app.state.cells[i]) - (app.meanBefore.get(i) ?? 0) }))
     .filter(x => Math.abs(x.d) > 0.004)
     .sort((a, b) => Math.abs(b.d) - Math.abs(a.d))
     .slice(0, 2);
 
   $('moved').textContent = moved.length
     ? 'Moved most: ' + moved.map(x =>
-        `${cellName(x.c)} ${x.d > 0 ? '↑' : '↓'}${Math.abs(Math.round(x.d * 100))}`).join(', ')
+        `${x.c.name} ${x.d > 0 ? '↑' : '↓'}${Math.abs(Math.round(x.d * 100))}`).join(', ')
     : 'No cell moved much.';
   $('again').focus();
 }
 
-const PATTERN = { def: 'weak', ein: 'mixed', none: 'strong' };
-const GENDER = { m: 'masc.', f: 'fem.', n: 'neut.', pl: 'plural' };
-const KASUS = { nom: 'nominative', acc: 'accusative', dat: 'dative' };
-const cellName = c => `${PATTERN[c.article_class]} ${KASUS[c.kasus]} ${GENDER[c.gender_num]}`;
-
 /* ===========================================================================
- * Grid — the three declension tables, shaded by posterior mean.
+ * Progress — the three declension tables, then the categories.
  * ======================================================================== */
-const BLOCKS = [
-  ['def', 'Weak', 'after der / die / das, dieser'],
-  ['ein', 'Mixed', 'after ein, kein, mein, dein, sein, ihr, unser'],
-  ['none', 'Strong', 'no article at all'],
-];
-
 const darkMode = window.matchMedia('(prefers-color-scheme: dark)');
 
 /* Hue carries the posterior mean, strength carries the evidence: a cell you
@@ -218,21 +231,21 @@ function shade(mean, n) {
 darkMode.addEventListener('change', () => renderGrid());
 
 function renderGrid() {
-  const data = gridData(app.state, app.attempts);
-  const byKey = new Map(data.map(d => [d.cell.key, d]));
+  const byKey = new Map(gridData(app.state, app.attempts).map(d => [d.cell.key, d]));
   const out = [];
 
-  for (const [ac, title, subtitle] of BLOCKS) {
-    out.push(`<div class="table-block"><h3>${title}</h3><p class="after">${subtitle}</p>
+  for (const p of PATTERN_KEYS) {
+    out.push(`<div class="table-block"><h3>${PATTERN_LABEL[p].name}</h3>
+      <p class="after">${esc(PATTERN_LABEL[p].after)}</p>
       <table class="grid"><thead><tr><th class="row-head"></th>
       <th>Masc.</th><th>Fem.</th><th>Neut.</th><th>Plural</th></tr></thead><tbody>`);
-    for (const k of ['nom', 'acc', 'dat']) {
-      out.push(`<tr><th class="row-head">${KASUS[k].slice(0, 3)}.</th>`);
-      for (const g of ['m', 'f', 'n', 'pl']) {
-        const d = byKey.get(`${ac}|${k}|${g}`);
+    for (const k of CASES) {
+      out.push(`<tr><th class="row-head">${CASE_SHORT[k]}</th>`);
+      for (const g of GENDERS) {
+        const d = byKey.get(`${p}|${k}|${g}`);
         const pct = d.n ? Math.round(d.mean * 100) + '%' : '—';
         out.push(`<td><div class="cell" style="background:${shade(d.mean, d.n)}"
-            title="${cellName(d.cell)} · ${pct} · ${d.n} scored">
+            title="${esc(d.cell.name)} · ${pct} · ${d.n} scored · ${d.available} sentences">
             <span class="end">-${d.cell.ending}</span>
             <span class="n">${d.n ? pct + ' · ' + d.n : '·'}</span></div></td>`);
       }
@@ -241,6 +254,21 @@ function renderGrid() {
     out.push('</tbody></table></div>');
   }
   $('grids').innerHTML = out.join('');
+
+  const rows = topicData(app.state, app.attempts)
+    .map(d => {
+      const pct = Math.round(d.mean * 100);
+      // An untried category has no evidence either way, so it gets no bar
+      // rather than the half-full one a fresh posterior would draw.
+      const w = d.n ? pct : 0;
+      return `<tr>
+        <th>${esc(d.topic.name)}<small>${esc(d.topic.detail)}</small></th>
+        <td class="bar" title="${d.available} sentences"><span class="track"><span
+            style="width:${w}%;background:${shade(d.mean, d.n)}"></span></span></td>
+        <td class="pct">${d.n ? pct + '%' : '—'}</td>
+        <td class="num">${d.n}</td></tr>`;
+    }).join('');
+  $('topics').innerHTML = `<table class="topics"><tbody>${rows}</tbody></table>`;
 }
 
 /* ===========================================================================
@@ -252,24 +280,19 @@ function renderMistakes() {
     $('mistakes').innerHTML = '<p class="empty">Nothing wrong yet.</p>';
     return;
   }
-  const esc = s => String(s).replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
-  const body = rows.map(r => {
-    const marked = esc(r.prompt).replace(
-      new RegExp(`(${r.adj.lemma})${r.expected}`),
-      (_, stem) => `${stem}<b>${r.expected}</b>`);
-    return `<tr>
-      <td class="sent">${marked}</td>
+  const body = rows.map(r => `<tr>
+      <td class="sent">${r.item ? solutionHtml(r.item) : '—'}</td>
       <td class="given">${esc(r.given) || '—'} → ${esc(r.expected)}</td>
-      <td class="when">${when(r.ts)}</td></tr>`;
-  }).join('');
+      <td class="cellname">${r.cell ? esc(r.cell.name) : ''}</td>
+      <td class="when">${when(r.ts)}</td></tr>`).join('');
   $('mistakes').innerHTML = `<table class="mistakes"><thead><tr>
-    <th>Sentence</th><th>You / right</th><th>When</th></tr></thead><tbody>${body}</tbody></table>`;
+    <th>Sentence</th><th>You / right</th><th>Cell</th><th>When</th>
+    </tr></thead><tbody>${body}</tbody></table>`;
 }
 
 function when(ts) {
   const d = new Date(ts), now = new Date();
-  const sameDay = d.toDateString() === now.toDateString();
-  return sameDay
+  return d.toDateString() === now.toDateString()
     ? d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
     : d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
 }
@@ -282,14 +305,14 @@ function show(screen) {
   $(`screen-${screen}`).classList.add('active');
   for (const t of document.querySelectorAll('.tab'))
     t.setAttribute('aria-selected', String(t.dataset.screen === screen));
-  if (screen === 'practice' && !app.answered && $('summary').hidden) $('answer').focus();
+  if (screen === 'practice' && !app.answered && $('summary').hidden) input.focus();
 }
 
 for (const t of document.querySelectorAll('.tab')) {
   t.addEventListener('click', () => show(t.dataset.screen));
 }
 
-$('answer').addEventListener('keydown', e => {
+input.addEventListener('keydown', e => {
   if (e.key !== 'Enter') return;
   e.preventDefault();
   e.stopPropagation();   // the last Enter must not also reach the restart handler
@@ -299,15 +322,15 @@ $('answer').addEventListener('keydown', e => {
 document.addEventListener('keydown', e => {
   if (e.key !== 'Enter') return;
   if (!$('screen-practice').classList.contains('active')) return;
-  if (document.activeElement === $('answer') || $('settings').open) return;
-  if (!$('summary').hidden) { e.preventDefault(); startSession(); return;}
+  if (document.activeElement === input || $('settings').open) return;
+  if (!$('summary').hidden) { e.preventDefault(); startSession(); return; }
   e.preventDefault();
   if (app.answered) advance(); else submit();
 });
 $('advance').addEventListener('click', () => {
   if (app.answered) advance(); else submit();
   // Re-focusing inside the click gesture reopens the phone keyboard.
-  if (!app.answered) $('answer').focus();
+  if (!app.answered) input.focus();
 });
 
 $('again').addEventListener('click', startSession);
@@ -320,7 +343,9 @@ $('settings-open').addEventListener('click', () => {
     ? Math.round(100 * scored.filter(a => a.correct).length / scored.length) : 0;
   $('stats').textContent =
     `${scored.length} scored attempts over ${days} day${days === 1 ? '' : 's'}, ${acc}% right.`;
-  renderAiFields();
+  const seen = new Set(app.attempts.map(a => a.num)).size;
+  $('bank').textContent =
+    `${ITEMS.length.toLocaleString('en')} sentences in the bank, ${seen.toLocaleString('en')} seen at least once.`;
   const sw = navigator.serviceWorker?.controller ? 'cached offline' : 'not cached yet';
   $('build').textContent = `Build ${APP_VERSION} — ${sw}.`;
   $('settings').showModal();
@@ -363,132 +388,6 @@ $('reset').addEventListener('click', () => {
   store.saveAttempts([]);
   app.state = rebuildState([]);
   renderGrid(); renderMistakes(); startSession();
-});
-
-/* ===========================================================================
- * Model-written items: settings, pool gauge, refill
- * ======================================================================== */
-function renderPool() {
-  const st = pool.status();
-  const pct = Math.round(100 * st.total / st.capacity);
-  $('pool-bar').style.width = `${Math.min(100, pct)}%`;
-  $('pool-status').textContent = st.total
-    ? `${st.total} sentences ready (${pct}% full). ${st.empty} of 36 cells empty.`
-    : 'Pool empty — the built-in generator is supplying every item.';
-  const last = st.log.filter(l => l.event === 'refill').slice(-1)[0];
-  const err = st.log.filter(l => l.event === 'error').slice(-1)[0];
-  $('refill-log').textContent = err && (!last || err.at > last.at)
-    ? `Last refill failed: ${err.message}`
-    : last
-      ? `Last refill: kept ${last.kept}, rejected ${last.rejected}` +
-        (Object.keys(last.reasons || {}).length
-          ? ` (${Object.entries(last.reasons).map(([k, v]) => `${k} x${v}`).join(', ')})` : '')
-      : '';
-}
-
-function renderAiFields() {
-  const cfg = loadConfig();
-  $('ai-toggle').checked = cfg.enabled;
-  const sel = $('ai-provider');
-  if (!sel.options.length) {
-    for (const [id, p] of Object.entries(PROVIDERS)) {
-      sel.add(new Option(p.label, id));
-    }
-  }
-  sel.value = cfg.provider;
-  $('ai-base').value = cfg.base;
-  $('ai-model').value = cfg.model;
-  $('ai-model').placeholder = (PROVIDERS[cfg.provider] || {}).hint || 'model id';
-  $('ai-key').value = cfg.apiKey;
-  renderPool();
-}
-
-function readAiFields() {
-  saveConfig({
-    enabled: $('ai-toggle').checked,
-    provider: $('ai-provider').value,
-    base: $('ai-base').value.trim(),
-    model: $('ai-model').value.trim(),
-    apiKey: $('ai-key').value.trim(),
-  });
-}
-
-$('ai-toggle').addEventListener('change', () => {
-  readAiFields();
-  if ($('ai-toggle').checked) maybeRefill();
-});
-$('ai-provider').addEventListener('change', e => {
-  const d = PROVIDERS[e.target.value];
-  if (d) {
-    $('ai-base').value = d.base;
-    $('ai-model').value = d.model || '';
-    $('ai-model').placeholder = d.hint || 'model id';
-  }
-  readAiFields();
-});
-for (const id of ['ai-base', 'ai-model', 'ai-key']) {
-  $(id).addEventListener('change', () => {
-    if (id === 'ai-key' && $('ai-key').value.trim() && !$('ai-toggle').checked) {
-      $('ai-toggle').checked = true;
-    }
-    readAiFields();
-  });
-}
-
-let refilling = false;
-async function doRefill(opts) {
-  if (refilling) return;
-  refilling = true;
-  const btn = $('refill');
-  const was = btn.textContent;
-  btn.textContent = 'Refilling...';
-  btn.disabled = true;
-  try {
-    const r = await refill({
-      ...opts,
-      onProgress: p => {
-        btn.textContent = `Refilling... ${p.kept} kept`;
-        renderPool();
-      },
-    });
-    renderPool();
-    if (r.reason && (!r.ok || r.rateLimited)) $('refill-log').textContent = r.reason;
-  } finally {
-    btn.textContent = was; btn.disabled = false; refilling = false;
-  }
-}
-
-/* Called after every session. Tops up quietly in the background and never
-   blocks you from practising — the static generator covers any gap. */
-function maybeRefill() {
-  if (!isConfigured() || !navigator.onLine || refilling) return;
-  if (pool.lowCells().length === 0) return;
-  doRefill({ maxCalls: 8, full: false }).catch(() => {});
-}
-
-$('refill').addEventListener('click', () => doRefill({ full: true }));
-
-$('test-conn').addEventListener('click', async () => {
-  const btn = $('test-conn');
-  btn.disabled = true;
-  const was = btn.textContent;
-  btn.textContent = 'Testing...';
-  readAiFields();
-  try {
-    const r = await testConnection();
-    $('refill-log').textContent = (r.ok ? '✓ ' : '✗ ') + r.detail;
-  } finally { btn.textContent = was; btn.disabled = false; }
-});
-$('pool-clear').addEventListener('click', () => {
-  if (!confirm('Throw away every model-written sentence in the pool?')) return;
-  pool.clear(); renderPool();
-});
-
-$('flag').addEventListener('click', () => {
-  if (!app.flagged) return;
-  pool.remove(app.flagged.full_sentence);
-  $('provenance').querySelector('span').textContent = 'Flagged and removed from the pool.';
-  $('flag').hidden = true;
 });
 
 /* Install prompt — Chrome fires this once the PWA criteria are met. */

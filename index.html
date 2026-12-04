@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Adjektivendungen</title>
-<meta name="description" content="A trainer for German attributive adjective endings. One topic, 36 cells, offline.">
+<meta name="description" content="A trainer for German attributive adjective endings. 4,984 sentences, 48 cells, offline.">
 <link rel="manifest" href="./manifest.json">
 <meta name="theme-color" content="#1b1a19" media="(prefers-color-scheme: dark)">
 <meta name="theme-color" content="#faf7f2" media="(prefers-color-scheme: light)">
@@ -20,7 +20,7 @@
 <header class="topbar">
   <nav class="tabs" role="tablist">
     <button class="tab" role="tab" data-screen="practice" aria-selected="true">Practice</button>
-    <button class="tab" role="tab" data-screen="grid" aria-selected="false">Grid</button>
+    <button class="tab" role="tab" data-screen="grid" aria-selected="false">Progress</button>
     <button class="tab" role="tab" data-screen="mistakes" aria-selected="false">Mistakes</button>
   </nav>
   <div class="topbar-right">
@@ -37,20 +37,16 @@
     <p class="counter"><span id="counter"></span></p>
 
     <div id="question" class="question">
-      <p class="sentence"><span id="before"></span><span class="nobreak"><span
-          id="stem"></span><input id="answer" class="blank" type="text"
-          inputmode="latin" autocomplete="off" autocorrect="off"
-          autocapitalize="off" spellcheck="false" maxlength="4" enterkeyhint="go"
-          aria-label="adjective ending"></span><span id="after"></span><span id="hint" class="hint"></span></p>
+      <!-- The sentence is assembled here: one input, plus a mirrored blank for
+           every further adjective in the same phrase. -->
+      <p class="sentence" id="sentence"></p>
+      <p class="tag" id="tag"></p>
 
       <div id="feedback" class="feedback" hidden>
         <p id="verdict" class="verdict"></p>
         <p id="solution" class="solution"></p>
         <p id="explanation" class="explanation"></p>
-        <p id="provenance" class="provenance" hidden>
-          <span></span>
-          <button id="flag" class="linky">Flag this sentence</button>
-        </p>
+        <p id="source" class="source"></p>
       </div>
 
       <div class="advance-row">
@@ -66,10 +62,12 @@
     </div>
   </section>
 
-  <!-- ───────────────────────────── Grid ───────────────────────────── -->
+  <!-- ─────────────────────────── Progress ─────────────────────────── -->
   <section id="screen-grid" class="screen">
     <p class="lede">Shaded by posterior mean. A red column is a gender problem,
-       a red row is a case problem, a red table is a pattern problem.</p>
+       a red row is a case problem, a red table is a pattern problem. The next
+       sentence is drawn from whichever cell, and whichever category below,
+       you are currently weakest on.</p>
     <div id="grids"></div>
     <p class="legend">
       <span class="swatch" style="background:var(--miss)"></span> unknown
@@ -77,6 +75,12 @@
       <span class="swatch" style="background:var(--hit)"></span> solid
       <span class="legend-note">small number = scored attempts</span>
     </p>
+
+    <h2 class="section-head">Categories</h2>
+    <p class="lede">What stood in front of the adjective. Tracked separately,
+       because knowing the dative row is not the same as spotting that
+       <em>sämtliche</em> is a der-word.</p>
+    <div id="topics"></div>
   </section>
 
   <!-- ─────────────────────────── Mistakes ─────────────────────────── -->
@@ -91,46 +95,13 @@
   <h2>Settings</h2>
   <label class="row">
     <input type="checkbox" id="hints-toggle">
-    <span>Show the gender hint on strong cells<br>
-      <small>Attempts record whether the hint was shown, so the two populations
-      never mix in the grid.</small></span>
+    <span>Show the gender hint where nothing reveals it<br>
+      <small>With no article in the phrase, nothing shows that <em>Wasser</em> is
+      neuter, so a gender gap would be recorded as an ending gap. Attempts record
+      whether the hint was shown, so the two populations never mix.</small></span>
   </label>
   <hr>
 
-  <label class="row">
-    <input type="checkbox" id="ai-toggle">
-    <span>Use model-written sentences<br>
-      <small>Your key, your account, stored on this device only. The model
-      writes sentences; the ending is still computed from the 36-cell table,
-      and anything whose stated gender contradicts the slot is thrown away.
-      Fill in the key below — this ticks itself when you do.</small></span>
-  </label>
-
-  <div id="ai-fields">
-    <label class="field"><span>Provider</span>
-      <select id="ai-provider"></select></label>
-    <label class="field"><span>Endpoint</span>
-      <input type="text" id="ai-base" spellcheck="false" placeholder="https://..."></label>
-    <label class="field"><span>Model</span>
-      <input type="text" id="ai-model" spellcheck="false" placeholder="model id">
-      <small>Free OpenRouter IDs end in <code>:free</code> and allow 20
-      requests a minute, 50 a day. Filling the pool costs about one day's
-      allowance; topping it up costs a few calls a month. Large models do
-      German endings far better than small ones.</small></label>
-    <label class="field"><span>API key</span>
-      <input type="password" id="ai-key" spellcheck="false" autocomplete="off" placeholder="sk-..."></label>
-
-    <div class="gauge"><div id="pool-bar"></div></div>
-    <p class="small" id="pool-status"></p>
-    <div class="row buttons">
-      <button id="refill" class="ghost">Refill pool</button>
-      <button id="test-conn" class="ghost">Test connection</button>
-      <button id="pool-clear" class="ghost">Empty pool</button>
-    </div>
-    <p class="small" id="refill-log"></p>
-  </div>
-
-  <hr>
   <div class="row buttons">
     <button id="export" class="ghost">Export data</button>
     <button id="import" class="ghost">Import data</button>
@@ -138,6 +109,7 @@
   </div>
   <input type="file" id="import-file" accept="application/json" hidden>
   <p class="small" id="stats"></p>
+  <p class="small" id="bank"></p>
   <p class="small build" id="build"></p>
   <form method="dialog"><button class="primary">Close</button></form>
 </dialog>

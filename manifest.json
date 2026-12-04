@@ -1,7 +1,7 @@
 {
   "name": "Adjektivendungen — German adjective endings",
   "short_name": "Endungen",
-  "description": "A trainer for German attributive adjective endings. One topic, 36 cells, works offline.",
+  "description": "A trainer for German attributive adjective endings. 4,984 sentences, 48 cells, works offline.",
   "id": "./",
   "start_url": "./",
   "scope": "./",
@@ -20,6 +20,6 @@
   ],
   "shortcuts": [
     { "name": "Practice", "url": "./?screen=practice" },
-    { "name": "Grid", "url": "./?screen=grid" }
+    { "name": "Progress", "url": "./?screen=grid" }
   ]
 }

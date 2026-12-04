@@ -1,11 +1,12 @@
 /* sw.js — offline-first app shell.
  *
- * Everything the app needs is a static file, so the cache is the whole app.
- * Bump CACHE when you change any file in SHELL; the old cache is deleted on
- * activate and the new worker takes over immediately.
+ * Everything the app needs is a static file, the sentence bank included, so
+ * the cache is the whole app. Bump CACHE when you change any file in SHELL;
+ * the old cache is deleted on activate and the new worker takes over
+ * immediately.
  */
 
-const CACHE = 'adjektivendungen-v7';
+const CACHE = 'adjektivendungen-v8';
 
 const SHELL = [
   './',
@@ -14,9 +15,7 @@ const SHELL = [
   './app.js',
   './engine.js',
   './data.js',
-  './pool.js',
-  './ai.js',
-  './validate.js',
+  './sentences.js',
   './manifest.json',
   './icons/icon-192.png',
   './icons/icon-512.png',
